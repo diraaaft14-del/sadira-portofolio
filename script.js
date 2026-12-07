@@ -1,19 +1,38 @@
 (() => {
+/* ============ PENGATURAN ============
+   false = animasi TETAP jalan walau "reduce motion" aktif di sistem/browser.
+   true  = hormati pengaturan sistem (animasi dimatikan). */
+const RESPECT_REDUCED_MOTION = false;
+const LOADER_MAX_MS = 4500; // loader pasti hilang paling lama segini
+
+const root = document.documentElement;
+
+/* Pengaman PERTAMA, dipasang sebelum kode lain: apa pun yang error,
+   loader tetap hilang dan halaman bisa di-scroll. */
+const killLoader = () => {
+  const l = document.querySelector('.loader');
+  if (l) l.remove();
+  document.body.style.overflow = '';
+};
+setTimeout(killLoader, LOADER_MAX_MS);
+
+const init = () => {
 const $ = (s, c = document) => c.querySelector(s);
 const $$ = (s, c = document) => [...c.querySelectorAll(s)];
-const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
-const root = document.documentElement;
+const reduce = RESPECT_REDUCED_MOTION && matchMedia('(prefers-reduced-motion: reduce)').matches;
 
 /* ---------- Menu mobile, menu aktif, fallback gambar ---------- */
 const burger = $('.burger'), menu = $('#menu');
-burger.addEventListener('click', () => {
-  const open = menu.classList.toggle('open');
-  burger.setAttribute('aria-expanded', open);
-});
-$$('#menu a').forEach(a => a.addEventListener('click', () => {
-  menu.classList.remove('open');
-  burger.setAttribute('aria-expanded', false);
-}));
+if (burger && menu) {
+  burger.addEventListener('click', () => {
+    const open = menu.classList.toggle('open');
+    burger.setAttribute('aria-expanded', open);
+  });
+  $$('#menu a').forEach(a => a.addEventListener('click', () => {
+    menu.classList.remove('open');
+    burger.setAttribute('aria-expanded', false);
+  }));
+}
 const links = $$('#menu a');
 const spy = new IntersectionObserver(es => es.forEach(e => {
   if (e.isIntersecting) links.forEach(a => a.classList.toggle('active', a.getAttribute('href') === '#' + e.target.id));
@@ -26,9 +45,14 @@ $$('.ph img').forEach(img => {
 });
 
 /* ---------- Animasi ---------- */
-if (!(window.gsap && window.ScrollTrigger) || reduce) { root.classList.remove('js'); return; }
+if (!(window.gsap && window.ScrollTrigger) || reduce) {
+  root.classList.remove('js');
+  killLoader();
+  return;
+}
+try {
 gsap.registerPlugin(ScrollTrigger);
-const navH = () => $('.nav').offsetHeight;
+const navH = () => ($('.nav') ? $('.nav').offsetHeight : 0);
 
 // Lenis: smooth scroll yang tersambung ke ScrollTrigger
 let lenis;
@@ -53,6 +77,35 @@ const refresh = () => { clearTimeout(rt); rt = setTimeout(() => ScrollTrigger.re
 $$('img').forEach(i => { if (!i.complete) i.addEventListener('load', refresh, { once: true }); });
 addEventListener('load', refresh);
 
+// Loader dijalankan LEBIH DULU supaya tidak ikut macet kalau bagian bawah error
+const intro = () => {
+  try {
+    gsap.timeline({ defaults: { ease: 'power4.out' } })
+      .from('.nav', { yPercent: -100, duration: 0.8 })
+      .from('.hero .line > span', { yPercent: 110, duration: 1.1, stagger: 0.1 }, 0.1)
+      .from('.uline', { scaleX: 0, transformOrigin: 'left', duration: 1 }, 0.7)
+      .from('.hero .cutout img', { xPercent: 50, opacity: 0, duration: 1.3 }, 0.3)
+      .from('.hero .page', { opacity: 0, duration: 0.6 }, 1);
+  } catch (e) { console.warn('Intro hero gagal:', e); }
+};
+const loader = $('.loader'), count = $('.loader-count'), st = { p: 0 };
+if (loader) {
+  lock(true);
+  const done = () => { killLoader(); lock(false); ScrollTrigger.refresh(); };
+  gsap.timeline({ onComplete: done })
+    .from('.loader-name', { yPercent: 110, duration: 0.8, ease: 'power4.out' }, 0)
+    .to(st, { p: 100, duration: 1.4, ease: 'power2.inOut', onUpdate: () => {
+      if (count) count.textContent = Math.round(st.p);
+      loader.style.setProperty('--p', st.p / 100);
+    } }, 0)
+    .to('.loader-inner,.loader-count,.loader-bar', { opacity: 0, duration: 0.3 })
+    .to(loader, { yPercent: -100, duration: 0.9, ease: 'power4.inOut' })
+    .add(intro, '-=0.6');
+  setTimeout(() => { lock(false); }, LOADER_MAX_MS);
+} else {
+  intro();
+}
+
 // Progress bar scroll
 gsap.to('.progress', { scaleX: 1, ease: 'none', scrollTrigger: { start: 0, end: 'max', scrub: 0.2 } });
 
@@ -70,11 +123,13 @@ if (cur && matchMedia('(hover:hover) and (pointer:fine)').matches) {
 
 // Marquee: berjalan terus, ngebut mengikuti kecepatan scroll
 const track = $('.marquee-track');
-track.innerHTML += track.innerHTML + track.innerHTML + track.innerHTML;
-const loop = gsap.to(track, { xPercent: -25, ease: 'none', duration: 18, repeat: -1 });
-let dir = 1, boost = 0;
-ScrollTrigger.create({ onUpdate: s => { dir = s.direction || dir; boost = Math.min(Math.abs(s.getVelocity()) / 180, 9); } });
-gsap.ticker.add(() => { boost *= 0.94; loop.timeScale(loop.timeScale() + (dir * (1 + boost) - loop.timeScale()) * 0.08); });
+if (track) {
+  track.innerHTML += track.innerHTML + track.innerHTML + track.innerHTML;
+  const loop = gsap.to(track, { xPercent: -25, ease: 'none', duration: 18, repeat: -1 });
+  let dir = 1, boost = 0;
+  ScrollTrigger.create({ onUpdate: s => { dir = s.direction || dir; boost = Math.min(Math.abs(s.getVelocity()) / 180, 9); } });
+  gsap.ticker.add(() => { boost *= 0.94; loop.timeScale(loop.timeScale() + (dir * (1 + boost) - loop.timeScale()) * 0.08); });
+}
 
 // Judul section: huruf naik satu-satu + garis bawah menggambar
 const split = el => {
@@ -137,39 +192,42 @@ gsap.from('.contact-grid .cutout img', { yPercent: 10, opacity: 0, duration: 1.2
 // Motion: tag Tech Stack & kontak muncul berurutan, hover kartu
 const M = window.Motion;
 if (M) {
-  const { animate, inView, hover, stagger } = M;
+  const { animate, inView, stagger } = M;
   const target = (a, b) => (a && a.nodeType ? a : (a && a.target) || (b && b.target));
-  const pop = kids => animate(kids, { opacity: [0, 1], y: [14, 0], scale: [0.8, 1] }, { delay: stagger(0.06), duration: 0.5, ease: [0.22, 1, 0.36, 1] });
+  const pop = kids => {
+    kids = [...kids];
+    animate(kids, { opacity: [0, 1], y: [14, 0], scale: [0.8, 1] }, { delay: stagger(0.06), duration: 0.5, ease: [0.22, 1, 0.36, 1] });
+    setTimeout(() => kids.forEach(e => (e.style.opacity = 1)), 2500);
+  };
+  const hov = (sel, over, out) => $$(sel).forEach(el => {
+    el.addEventListener('pointerenter', () => over(el));
+    el.addEventListener('pointerleave', () => out(el));
+  });
   inView('.tags', (a, b) => { const el = target(a, b); el && pop(el.children); });
   inView('.contact', (a, b) => { const el = target(a, b); el && pop($$('li', el)); });
-  hover('.exp-grid article', (a) => {
-    const im = $('img', a); if (!im) return;
-    animate(im, { scale: 1.08 }, { duration: 0.6 });
-    return () => animate(im, { scale: 1 }, { duration: 0.6 });
-  });
-  hover('.contact li', (a) => {
-    animate(a, { x: 12 }, { duration: 0.3 });
-    return () => animate(a, { x: 0 }, { duration: 0.3 });
-  });
+  const zoom = (a, v) => { const im = $('img', a); im && animate(im, { scale: v }, { duration: 0.6 }); };
+  hov('.exp-grid article', a => zoom(a, 1.08), a => zoom(a, 1));
+  hov('.contact li', a => animate(a, { x: 12 }, { duration: 0.3 }), a => animate(a, { x: 0 }, { duration: 0.3 }));
 } else {
   $$('.tags span,.contact li').forEach(e => (e.style.opacity = 1));
 }
-
-// Loader -> intro hero
-const intro = () => {
-  gsap.timeline({ defaults: { ease: 'power4.out' } })
-    .from('.nav', { yPercent: -100, duration: 0.8 })
-    .from('.hero .line > span', { yPercent: 110, duration: 1.1, stagger: 0.1 }, 0.1)
-    .from('.uline', { scaleX: 0, transformOrigin: 'left', duration: 1 }, 0.7)
-    .from('.hero .cutout img', { xPercent: 50, opacity: 0, duration: 1.3 }, 0.3)
-    .from('.hero .page', { opacity: 0, duration: 0.6 }, 1);
+} catch (err) {
+  console.error('Animasi gagal, website tampil tanpa animasi:', err);
+  root.classList.remove('js');
+  killLoader();
+  $$('.tags span,.contact li').forEach(e => (e.style.opacity = 1));
+}
 };
-const loader = $('.loader'), count = $('.loader-count'), st = { p: 0 };
-lock(true);
-gsap.timeline({ onComplete: () => { loader.remove(); lock(false); ScrollTrigger.refresh(); } })
-  .from('.loader-name', { yPercent: 110, duration: 0.8, ease: 'power4.out' }, 0)
-  .to(st, { p: 100, duration: 1.4, ease: 'power2.inOut', onUpdate: () => { count.textContent = Math.round(st.p); loader.style.setProperty('--p', st.p / 100); } }, 0)
-  .to('.loader-inner,.loader-count,.loader-bar', { opacity: 0, duration: 0.3 })
-  .to(loader, { yPercent: -100, duration: 0.9, ease: 'power4.inOut' })
-  .add(intro, '-=0.6');
+
+/* Jalankan setelah HTML selesai dibaca (mencegah error kalau script ada di <head>) */
+const start = () => {
+  try { init(); }
+  catch (err) {
+    console.error('Init gagal:', err);
+    root.classList.remove('js');
+    killLoader();
+  }
+};
+if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start);
+else start();
 })();
